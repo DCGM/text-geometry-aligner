@@ -47,6 +47,7 @@ from text_geometry_aligner.models import (
     _format_json_path,
 )
 from text_geometry_aligner.rendering import AlignmentRenderer
+from text_geometry_aligner.scaling import set_image_size
 from text_geometry_aligner.text_building import (
     TextBuilder,
 )
@@ -168,17 +169,24 @@ class GeometryAligner(BaseAligner):
         self,
         alto_page: ALTOPage,
         input_data: Any,
+        *,
+        image_size: tuple[float, float] | None = None,
     ) -> AlignmentDocument:
-        """Align loaded geometry JSON and return a one-page document."""
+        """Align loaded geometry JSON and return a one-page document.
+
+        ``image_size`` is the width and height of the image the geometry was
+        measured on; the geometry is scaled from its pixels to ALTO
+        coordinates when the sizes differ. Without it the geometry is taken
+        as ALTO coordinates.
+        """
 
         page = self.json_reader.from_data(
             input_data,
             page_key="page",
         )
-        page.alto_file_path = alto_page.source_path
-        page.alto_page_id = alto_page.page_id
-        page.alto_width = alto_page.width
-        page.alto_height = alto_page.height
+        if image_size is not None:
+            set_image_size(page, *image_size)
+        self._attach_alto(page, alto_page, alto_page.source_path)
         self.align_page(alto_page, page)
         return AlignmentDocument(
             alignment_mode=self.alignment_mode,

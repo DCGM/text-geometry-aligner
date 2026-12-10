@@ -4,7 +4,7 @@ import argparse
 import logging
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -24,6 +24,11 @@ from .models import (
     OutputTextSource,
 )
 from .rendering import AlignmentRenderer, PillowAlignmentRenderer
+from .scaling import (
+    read_image_size,
+    scale_input_geometry_to_alto,
+    set_image_size,
+)
 from .text_building import SpaceSeparatedTextBuilder, TextBuilder
 
 logger = logging.getLogger(__name__)
@@ -150,14 +155,21 @@ class BaseAligner(ABC):
         *,
         input_format: InputFormat | str = InputFormat.JSON,
         image_file: str | os.PathLike[str] | None = None,
+        image_size: tuple[float, float] | None = None,
         render_output_file: str | os.PathLike[str] | None = None,
     ) -> AlignmentDocument:
-        """Align one input/ALTO pair and optionally export its JSON."""
+        """Align one input/ALTO pair and optionally export its JSON.
 
-        if (image_file is None) != (render_output_file is None):
-            raise ValueError(
-                "image_file and render_output_file must be provided together"
-            )
+        ``image_size`` is the width and height of the image the input
+        geometry was measured on, and ``image_file`` that image: the geometry
+        is scaled from its pixels to ALTO coordinates when the sizes differ.
+        A given ``image_size`` is used as it is; otherwise the size is read
+        from ``image_file``. ``image_file`` is also the image rendered when
+        ``render_output_file`` is given.
+        """
+
+        if render_output_file is not None and image_file is None:
+            raise ValueError("render_output_file requires image_file")
 
         parsed_format = self._validate_input_format(input_format)
         input_path = Path(input_file)
@@ -167,6 +179,10 @@ class BaseAligner(ABC):
             parsed_format,
             _page_key(input_path),
         )
+        if image_size is not None:
+            set_image_size(page, *image_size)
+        elif image_file is not None:
+            _set_image_size(page, Path(image_file))
         parsed_alto = self.alto_reader.read(alto_path)
         self._attach_alto(page, parsed_alto, alto_path)
         self.align_page(parsed_alto, page)
@@ -205,11 +221,8 @@ class BaseAligner(ABC):
         fail_on_missing_alto: bool = False,
     ) -> AlignmentDocument:
         """Discover top-level files and delegate to :meth:`process_files`."""
-        if (images_input_dir is None) != (render_output_dir is None):
-            raise ValueError(
-                "images_input_dir and render_output_dir must be provided "
-                "together"
-            )
+        if render_output_dir is not None and images_input_dir is None:
+            raise ValueError("render_output_dir requires images_input_dir")
 
         parsed_format = self._validate_input_format(input_format)
         alto_dir = Path(alto_input_dir)
@@ -258,6 +271,7 @@ class BaseAligner(ABC):
         *,
         input_format: InputFormat | str = InputFormat.JSON,
         image_files: Sequence[str | os.PathLike[str]] | None = None,
+        image_sizes: Mapping[str, tuple[float, float]] | None = None,
         render_output_dir: str | os.PathLike[str] | None = None,
         fail_on_missing_alto: bool = False,
     ) -> AlignmentDocument:
@@ -265,12 +279,18 @@ class BaseAligner(ABC):
 
         Pages in the returned document follow ``input_files`` order. Files are
         paired by removing one final extension from each filename.
+
+        Each page's geometry is scaled from pixels of the image it was
+        measured on to ALTO coordinates when the sizes differ. The image's
+        width and height are taken from ``image_sizes`` by page key, as they
+        are, so a caller that knows them saves opening the images; a page
+        without one there has its size read from its file in ``image_files``.
+        ``image_files`` are also the images rendered when ``render_output_dir``
+        is given.
         """
 
-        if (image_files is None) != (render_output_dir is None):
-            raise ValueError(
-                "image_files and render_output_dir must be provided together"
-            )
+        if render_output_dir is not None and image_files is None:
+            raise ValueError("render_output_dir requires image_files")
 
         parsed_format = self._validate_input_format(input_format)
         input_paths = tuple(Path(path) for path in input_files)
@@ -338,6 +358,26 @@ class BaseAligner(ABC):
                 parsed_format,
                 page_key,
             )
+            image_path = images_by_key.get(page_key)
+            image_size = (
+                None if image_sizes is None else image_sizes.get(page_key)
+            )
+            if image_size is not None:
+                set_image_size(page, *image_size)
+            elif image_path is not None:
+                _set_image_size(page, image_path)
+            elif image_paths is not None or image_sizes is not None:
+                logger.warning(
+                    "No image size for input file %s; its geometry is taken "
+                    "as ALTO coordinates",
+                    input_path.name,
+                )
+            if render_dir is not None and image_path is None:
+                logger.warning(
+                    "No source image found for input file %s; it is not "
+                    "rendered",
+                    input_path.name,
+                )
             parsed_alto = self.alto_reader.read(alto_path)
             self._attach_alto(page, parsed_alto, alto_path)
             self.align_page(parsed_alto, page)
@@ -348,23 +388,15 @@ class BaseAligner(ABC):
                 )
             document.pages.append(page)
 
-            if image_paths is not None and render_dir is not None:
-                image_path = images_by_key.get(page_key)
-                if image_path is None:
-                    logger.warning(
-                        "No source image found for input file %s; skipping "
-                        "rendering",
-                        input_path.name,
-                    )
-                else:
-                    self.renderer.render(
-                        image_path=image_path,
-                        output_path=render_dir / image_path.name,
-                        page=page,
-                        output_text_source=self.render_text_source,
-                        output_geometry_source=self.render_geometry_source,
-                        output_geometry_format=self.render_geometry_format,
-                    )
+            if render_dir is not None and image_path is not None:
+                self.renderer.render(
+                    image_path=image_path,
+                    output_path=render_dir / image_path.name,
+                    page=page,
+                    output_text_source=self.render_text_source,
+                    output_geometry_source=self.render_geometry_source,
+                    output_geometry_format=self.render_geometry_format,
+                )
 
         _validate_category_mappings(document)
         logger.info(
@@ -396,10 +428,21 @@ class BaseAligner(ABC):
         alto_page: ALTOPage,
         alto_path: Path,
     ) -> None:
+        """Record the ALTO page on the input page.
+
+        When the page knows the size of the image its geometry was measured
+        on, the geometry is then scaled to ALTO coordinates.
+        """
+
         page.alto_file_path = alto_path
         page.alto_page_id = alto_page.page_id
         page.alto_width = alto_page.width
         page.alto_height = alto_page.height
+        scale_input_geometry_to_alto(page)
+
+
+def _set_image_size(page: AlignmentPage, image_path: Path) -> None:
+    set_image_size(page, *read_image_size(image_path))
 
 
 def add_common_cli_arguments(
@@ -459,7 +502,12 @@ def add_common_cli_arguments(
     parser.add_argument(
         "--images-dir",
         default=None,
-        help="Optional source-image directory used for rendering",
+        help=(
+            "Optional directory of the images the input geometry was "
+            "measured on; geometry is scaled to ALTO coordinates when an "
+            "image and its ALTO page differ in size, and these images are "
+            "rendered with --render-dir"
+        ),
     )
     parser.add_argument(
         "--render-dir",
@@ -488,8 +536,8 @@ def validate_common_cli_arguments(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
 ) -> None:
-    if (args.images_dir is None) != (args.render_dir is None):
-        parser.error("--images-dir and --render-dir must be provided together")
+    if args.render_dir is not None and args.images_dir is None:
+        parser.error("--render-dir requires --images-dir")
     if args.render_font_size <= 0:
         parser.error("--render-font-size must be positive")
     if (

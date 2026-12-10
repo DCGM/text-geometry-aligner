@@ -369,10 +369,24 @@ class AlignmentPage:
     alto_page_id: str | None = None
     alto_width: float | None = None
     alto_height: float | None = None
+    # The size of the image the input geometry was measured on, None when the
+    # input geometry is in ALTO coordinates already.
+    image_width: float | None = None
+    image_height: float | None = None
+    # ALTO page size / image size per axis, set once the input geometry has
+    # been scaled to ALTO coordinates (scaling.scale_input_geometry_to_alto).
+    # Dividing by it gives the input geometry in image pixels again.
+    input_geometry_scale: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         if not self.page_key:
             raise ValueError("page_key must not be empty")
+        for name in ("image_width", "image_height"):
+            value = getattr(self, name)
+            if value is not None and not (
+                math.isfinite(value) and value > 0
+            ):
+                raise ValueError(f"{name} must be positive")
         region_ids = [region.region_id for region in self.regions]
         if len(region_ids) != len(set(region_ids)):
             raise ValueError("region IDs must be unique within a page")

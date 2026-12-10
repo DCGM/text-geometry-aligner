@@ -358,3 +358,47 @@ def test_label_studio_reader_maps_regions(label_mapper) -> None:
 
     region = document.pages[0].regions[0]
     assert (region.label, region.label_export) == ("Title", "heading")
+
+
+def test_page_records_the_annotated_image_size() -> None:
+    document = alignment.LabelStudioReader().from_data(
+        [
+            _task("/data/page.jpg", [_annotation([_rectangle("Title")])]),
+            _task("/data/empty.jpg", [], task_id=2),
+        ]
+    )
+
+    page, empty = document.pages
+    assert (page.image_width, page.image_height) == (1000, 500)
+    assert (empty.image_width, empty.image_height) == (None, None)
+
+    # With an ALTO page of twice the size the rectangle is scaled to it.
+    aligner = alignment.GeometryAligner()
+    alto_page = alignment.ALTOPage(
+        source_path=None,
+        words=(),
+        width=2000,
+        height=1000,
+    )
+    aligner._attach_alto(page, alto_page, alto_page.source_path)
+    assert page.input_geometry_scale == (2.0, 2.0)
+    assert page.regions[0].input_geometry == alignment.BoundingBox(
+        200, 200, 600, 400
+    )
+
+
+def test_different_image_sizes_on_one_page_are_not_recorded(caplog) -> None:
+    other = _rectangle("Author")
+    other["original_width"] = 2000
+    with caplog.at_level(logging.WARNING):
+        document = alignment.LabelStudioReader().from_data(
+            [
+                _task(
+                    "/data/page.jpg",
+                    [_annotation([_rectangle("Title"), other])],
+                )
+            ]
+        )
+
+    assert document.pages[0].image_width is None
+    assert "different image sizes 1000x500, 2000x500" in caplog.text

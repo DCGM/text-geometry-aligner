@@ -93,6 +93,7 @@ class LabelStudioReader:
             )
 
             regions: list[AlignmentRegion] = []
+            image_sizes: set[tuple[float, float]] = set()
             if selected is not None:
                 annotation_index, annotation = selected
                 result_path = task_path + (
@@ -120,13 +121,31 @@ class LabelStudioReader:
                             label_mapper=self.label_mapper,
                         )
                     )
+                    image_sizes.add(_image_size(result, path))
 
+            # The rectangles are in pixels of the annotated image; with its
+            # size known, the aligner scales them to ALTO coordinates.
+            image_width = image_height = None
+            if len(image_sizes) == 1:
+                ((image_width, image_height),) = image_sizes
+            elif image_sizes:
+                logger.warning(
+                    "Label Studio results of page %r give different image "
+                    "sizes %s; its rectangles are taken as ALTO coordinates",
+                    page_key,
+                    ", ".join(
+                        f"{width:g}x{height:g}"
+                        for width, height in sorted(image_sizes)
+                    ),
+                )
             pages.append(
                 AlignmentPage(
                     page_key=page_key,
                     input_format=InputFormat.LABEL_STUDIO,
                     regions=regions,
                     input_file_path=input_file_path,
+                    image_width=image_width,
+                    image_height=image_height,
                 )
             )
 
@@ -294,6 +313,24 @@ def _region_from_result(
             height=height_percent / 100 * original_height,
         ),
         json_geometry_path=value_path,
+    )
+
+
+def _image_size(
+    result: Mapping[str, Any],
+    result_path: JSONPath,
+) -> tuple[float, float]:
+    return (
+        _positive_number(
+            result.get("original_width"),
+            result_path,
+            "original_width",
+        ),
+        _positive_number(
+            result.get("original_height"),
+            result_path,
+            "original_height",
+        ),
     )
 
 

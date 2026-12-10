@@ -30,7 +30,10 @@ separate from ALTO-derived fields:
 
 - `AlignmentDocument` holds `input_path`, `alto_path`, and all pages.
 - `AlignmentPage` holds its input and ALTO file paths, `alto_page_id`,
-  `alto_width`, `alto_height`, and its regions.
+  `alto_width`, `alto_height`, the size of the image its input geometry was
+  measured on (`image_width`, `image_height`) with the factors it was scaled
+  by (`input_geometry_scale`, see [Image and ALTO sizes](#image-and-alto-sizes)),
+  and its regions.
 - `AlignmentRegion` holds `input_text`, `input_text_normalized`,
   `input_geometry`, the selected text-alignment candidate, `alto_text`,
   `alto_text_normalized`, `alto_geometry`, assigned `words`, JSON paths, and
@@ -264,8 +267,11 @@ YOLO input uses one detection per line:
 <class_id> <center_x> <center_y> <width> <height> <confidence> <class_name>
 ```
 
-Coordinates are absolute values in the original image/ALTO coordinate system,
-not normalized fractions. The adapter converts center-based coordinates to the
+Coordinates are absolute values, not normalized fractions: pixels of the
+image the detector ran on. Give that image (`--images-dir`, `image_file`,
+`image_files`) and they are scaled to ALTO coordinates when the image and the
+ALTO page differ in size; without it they are taken as ALTO coordinates (see
+[Image and ALTO sizes](#image-and-alto-sizes)). The adapter converts center-based coordinates to the
 package's top-left `BoundingBox`. `class_id`, `class_name`, and confidence are
 retained in each `AlignmentRegion`; ID/name mappings must be consistent within
 and across pages.
@@ -296,7 +302,10 @@ Multiple source classes may therefore be combined into one pair of lists.
 `AlignmentDocument`, mapping each task to a page and each `rectanglelabels`
 result from the newest non-cancelled annotation to a region. The page key is
 derived from the task's `data.image` filename. Rectangle percentages are
-converted to pixels using `original_width` and `original_height`.
+converted to pixels using `original_width` and `original_height`, which the
+page keeps as its image size, so the rectangles are scaled to ALTO coordinates
+when the ALTO page has another size. A page whose results give different
+image sizes keeps none, with a warning.
 
 Only axis-aligned rectangles are supported; non-zero rectangle or image
 rotation is rejected. Predictions, drafts, result text metadata, and result
@@ -316,6 +325,50 @@ Each prediction result stores the selected text in `meta.text`. Available
 metadata. The recognized result `score` is their minimum, or the only value
 when just one is available. The prediction-wide score is the minimum result
 score on the page.
+
+## Image and ALTO sizes
+
+Input geometry is often measured on an image: a detector's boxes are in its
+pixels. The ALTO may come from a scan of another resolution, so the two need
+not share one coordinate system. Matching is done in ALTO coordinates, so
+when the aligner knows the size of the image the geometry was measured on, it
+scales the geometry to the ALTO page first, each axis by ALTO page size /
+image size:
+
+- the image size is given as it is (`image_size=(width, height)` of
+  `process_file()` and `align_data()`, `image_sizes={page_key: (width,
+  height)}` of `process_files()`), so a caller that knows it saves opening
+  the images; otherwise it is read from the image files (`--images-dir`,
+  `image_file`, `image_files`, `images_input_dir`), or, for Label Studio
+  input, taken from the export's `original_width` and `original_height`. A
+  given size wins over an image file, which is then only rendered;
+- the scaled geometry replaces `input_geometry`, so every result is in ALTO
+  coordinates; `input_geometry_scale` keeps the factors, and dividing by them
+  gives image pixels again;
+- equal sizes give the factors `(1.0, 1.0)` and change nothing; an ALTO page
+  without `WIDTH` and `HEIGHT` is left unscaled with a warning, and factors
+  that differ between the axes by more than 1 % are logged as a warning,
+  because the image may be cropped, not only resized;
+- without an image size the geometry is taken as ALTO coordinates, as before.
+
+ALTO in other units than pixels (`MeasurementUnit` `mm10` or `inch1200`) is
+scaled the same way, provided its `Page` `WIDTH` and `HEIGHT` are in that
+unit. A JSON input is written back with its own geometry values as given;
+outputs built from the regions (YOLO and Label Studio input, Label Studio
+predictions) and renders use the scaled geometry.
+
+```python
+document = geometry_aligner.process_files(
+    alto_files=alto_files,
+    input_files=label_files,
+    input_format="yolo",
+    image_sizes={"page_001": (2480, 3508), "page_002": (2480, 3508)},
+)
+```
+
+Pages are scaled by `scale_input_geometry_to_alto`, called when the ALTO page
+is attached; a custom workflow that builds its own pages can set the image
+size with `set_image_size` and call it, once per page.
 
 ## Geometry representations
 
@@ -687,6 +740,7 @@ python -m text_geometry_aligner.geometry_aligner \
   --alto-dir data/alto \
   --input-dir data/yolo \
   --input-format yolo \
+  --images-dir data/images \
   --json-output-dir output/json \
   --minimum-overlap-coverage 0.65 \
   --overlap-strategy bidirectional-containment \
@@ -709,8 +763,10 @@ Important options:
 
 ### Rendering and missing files
 
-Either command can render the alignments when both image arguments are
-provided:
+`--images-dir` alone gives the images the input geometry was measured on, so
+it is scaled to the ALTO page (see [Image and ALTO sizes](#image-and-alto-sizes)).
+Either command can also render the alignments, which needs both image
+arguments:
 
 ```bash
 --images-dir data/images --render-dir output/rendered
@@ -777,7 +833,9 @@ geometry_document = geometry_aligner.process_file(
 )
 ```
 
-Optional rendering requires both paths:
+`image_file` is the image the input geometry was measured on, so it is
+scaled to the ALTO page when the sizes differ. Rendering also needs
+`render_output_file`:
 
 ```python
 document = geometry_aligner.process_file(
@@ -847,8 +905,10 @@ document = geometry_aligner.process_files(
 )
 ```
 
-Rendering explicit collections requires both `image_files` and
-`render_output_dir`.
+`image_files` are paired by `page_key` like the other files and give each
+page's image size; a page without an image is taken as in ALTO coordinates,
+with a warning. Rendering explicit collections requires both `image_files`
+and `render_output_dir`.
 
 ### Process directories
 
@@ -874,7 +934,8 @@ document = geometry_aligner.process_directories(
 ```
 
 Omit `json_output_dir` to return the aligned document without writing JSON.
-For rendering, supply both `images_input_dir` and `render_output_dir`. Set
+`images_input_dir` gives the images the geometry was measured on; for
+rendering, supply both `images_input_dir` and `render_output_dir`. Set
 `fail_on_missing_alto=True` to reject inputs without matching ALTO instead of
 skipping them.
 
@@ -926,6 +987,7 @@ their configured writer as `json_writer`.
 | `text_building` | `TextBuilder` implementations used directly by both aligners |
 | `normalization.py` | Composable `TextNormalizer` stages applied equally to JSON and ALTO |
 | `rendering.py` | Direction-neutral `AlignmentRenderer` implementations |
+| `scaling.py` | Scale input geometry from image pixels to ALTO coordinates |
 
 The abstract interfaces enforce each component contract. Custom components can
 be injected into the aligner constructors without changing the orchestration

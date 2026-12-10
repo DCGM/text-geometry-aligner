@@ -56,6 +56,11 @@ from .normalization import (
     WhitespaceTextNormalizer,
 )
 from .rendering import AlignmentRenderer, PillowAlignmentRenderer
+from .scaling import (
+    read_image_size,
+    scale_input_geometry_to_alto,
+    set_image_size,
+)
 from .text_building import SpaceSeparatedTextBuilder, TextBuilder
 from .text_matching import (
     ALTOTextIndex,
@@ -170,4 +175,7 @@ __all__ = [
     "YOLOReader",
     "create_overlap_calculator",
     "create_word_assigner",
+    "read_image_size",
+    "scale_input_geometry_to_alto",
+    "set_image_size",
 ]
