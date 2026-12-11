@@ -114,12 +114,56 @@ def test_short_query_uses_absolute_edit_distance_without_trigrams(
     candidates = _generate(
         "rome",
         _page("reme"),
-        alignment.FuzzyCandidateConfig(max_word_delta=0, max_start_shift=0),
+        alignment.FuzzyCandidateConfig(
+            max_edit_distance_below_boundary=1,
+            max_word_delta=0,
+            max_start_shift=0,
+        ),
         lowercase_normalizer,
     )
     assert len(candidates) == 1
     assert candidates[0].edit_distance == 1
     assert candidates[0].source == "fuzzy-length-fallback"
+
+
+def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
+    lowercase_normalizer,
+) -> None:
+    default_config = alignment.FuzzyCandidateConfig(
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    # 1–4 char strings require exact match by default (query_length_boundary=5,
+    # max_edit_distance_below_boundary=0).
+    assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
+    assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
+    assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
+    assert _generate("1945", _page("1946"), default_config, lowercase_normalizer) == ()
+
+    # Exact matches still work through the composite exact + fuzzy generator.
+    exact_candidates = _combined_generator(default_config).generate(
+        (_value(0, "45"),),
+        alignment.ALTOTextIndex(_page("45"), lowercase_normalizer),
+    )
+    assert len(exact_candidates) == 1
+    assert exact_candidates[0].exact is True
+
+    # 5+ char strings use plain CER (1/5 = 0.20 <= 0.20).
+    fuzzy_5 = _generate("paris", _page("pares"), default_config, lowercase_normalizer)
+    assert len(fuzzy_5) == 1
+    assert fuzzy_5[0].edit_distance == 1
+
+    # Raising query_length_boundary extends exact-only matching to that length.
+    stricter_config = alignment.FuzzyCandidateConfig(
+        query_length_boundary=7,
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    assert _generate("paris", _page("pares"), stricter_config, lowercase_normalizer) == ()
+    assert _generate("abcdef", _page("abcxef"), stricter_config, lowercase_normalizer) == ()
+    fuzzy_7 = _generate("abcdefg", _page("abcxefg"), stricter_config, lowercase_normalizer)
+    assert len(fuzzy_7) == 1
+    assert fuzzy_7[0].edit_distance == 1
 
 
 def test_boundary_zero_routes_one_character_query_through_cer(
@@ -131,7 +175,6 @@ def test_boundary_zero_routes_one_character_query_through_cer(
         alignment.FuzzyCandidateConfig(
             query_length_boundary=0,
             max_cer_at_or_above_boundary=1.0,
-            min_fuzzy_query_length=0,
             max_word_delta=0,
             max_start_shift=0,
         ),
@@ -139,42 +182,6 @@ def test_boundary_zero_routes_one_character_query_through_cer(
     )
     assert len(candidates) == 1
     assert candidates[0].cer_int == alignment.CER_SCALE
-
-
-def test_short_queries_below_min_fuzzy_query_length_require_exact_match(
-    lowercase_normalizer,
-) -> None:
-    default_config = alignment.FuzzyCandidateConfig(
-        max_word_delta=0,
-        max_start_shift=0,
-    )
-    # 1-, 2-, and 3-char queries do not fuzzy-match by default (min_fuzzy_query_length=4).
-    assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
-    assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
-    assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
-
-    # Exact matches still work through the composite exact + fuzzy generator.
-    composite = _combined_generator(default_config)
-    exact_candidates = composite.generate(
-        (_value(0, "45"),),
-        alignment.ALTOTextIndex(_page("45"), lowercase_normalizer),
-    )
-    assert len(exact_candidates) == 1
-    assert exact_candidates[0].exact is True
-
-    # Setting min_fuzzy_query_length=0 re-enables fuzzy matching for short strings.
-    relaxed_config = alignment.FuzzyCandidateConfig(
-        min_fuzzy_query_length=0,
-        max_word_delta=0,
-        max_start_shift=0,
-    )
-    relaxed = _generate("45", _page("40"), relaxed_config, lowercase_normalizer)
-    assert len(relaxed) == 1
-    assert relaxed[0].edit_distance == 1
-
-    # Negative min_fuzzy_query_length is rejected.
-    with pytest.raises(ValueError, match="min_fuzzy_query_length"):
-        alignment.FuzzyCandidateConfig(min_fuzzy_query_length=-1)
 
 
 def test_query_at_boundary_uses_cer(lowercase_normalizer, caplog) -> None:
@@ -193,6 +200,7 @@ def test_query_at_boundary_uses_cer(lowercase_normalizer, caplog) -> None:
         rejected_config = alignment.FuzzyCandidateConfig(
             query_length_boundary=6,
             max_cer_at_or_above_boundary=0.15,
+            max_edit_distance_below_boundary=1,
             max_word_delta=0,
             max_start_shift=0,
         )
@@ -212,6 +220,7 @@ def test_candidate_cap_prefers_distinct_occurrences(lowercase_normalizer) -> Non
         "rome",
         _page("reme", "noise", "reme"),
         alignment.FuzzyCandidateConfig(
+            max_edit_distance_below_boundary=1,
             max_candidates_per_value=2,
             max_word_delta=0,
             max_start_shift=0,

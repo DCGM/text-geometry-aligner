@@ -761,8 +761,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fuzzy-query-length-boundary",
         type=int,
-        default=6,
-        help="Length boundary between edit-distance and CER rules",
+        default=5,
+        help="Minimum non-whitespace query length for CER fuzzy matching; "
+        "shorter queries use --fuzzy-max-edit-distance-below-boundary "
+        "(default: 5)",
     )
     parser.add_argument(
         "--fuzzy-max-cer-at-or-above-boundary",
@@ -773,15 +775,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fuzzy-max-edit-distance-below-boundary",
         type=int,
-        default=1,
-        help="Maximum edit distance below the boundary",
-    )
-    parser.add_argument(
-        "--fuzzy-min-query-length",
-        type=int,
-        default=4,
-        help="Minimum non-whitespace query length for fuzzy matching; shorter "
-        "queries require exact matching (0 disables; default: 4)",
+        default=0,
+        help="Maximum edit distance below the boundary (default: 0, exact match)",
     )
     parser.add_argument(
         "--fuzzy-max-candidates-per-value",
@@ -913,7 +908,6 @@ def _build_candidate_generator(
                 max_edit_distance_below_boundary=(
                     args.fuzzy_max_edit_distance_below_boundary
                 ),
-                min_fuzzy_query_length=args.fuzzy_min_query_length,
             )
         )
     fuzzy_config = FuzzyCandidateConfig(
@@ -924,7 +918,6 @@ def _build_candidate_generator(
         max_edit_distance_below_boundary=(
             args.fuzzy_max_edit_distance_below_boundary
         ),
-        min_fuzzy_query_length=args.fuzzy_min_query_length,
         max_candidates_per_value=args.fuzzy_max_candidates_per_value,
     )
     field_generator = CompositeCandidateGenerator(
@@ -939,8 +932,7 @@ def _build_candidate_generator(
             anchor_generator=OrderedAlignmentCandidateGenerator(OrderedAlignmentCandidateConfig(
                 query_length_boundary=args.fuzzy_query_length_boundary,
                 max_cer_at_or_above_boundary=args.fuzzy_max_cer_at_or_above_boundary,
-                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary,
-                min_fuzzy_query_length=args.fuzzy_min_query_length)))
+                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary)))
     return field_generator
 
 

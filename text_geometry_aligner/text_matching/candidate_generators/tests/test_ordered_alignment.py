@@ -189,24 +189,31 @@ def test_per_value_threshold_rejects_bad_part_without_losing_later_match(
 def test_fuzzy_value_uses_the_shared_boundary_tolerances(
     lowercase_normalizer,
 ) -> None:
+    # Default config requires exact match below query_length_boundary=5.
+    assert _generate((_value(0, "45"),), _page("40"), lowercase_normalizer) == ()
+    assert _generate((_value(0, "Reme"),), _page("ROME"), lowercase_normalizer) == ()
+
+    exact = _generate((_value(0, "45"),), _page("45"), lowercase_normalizer)
+    assert len(exact) == 1
+    assert exact[0].exact
+
+    # 5+ char strings use plain CER (1/5 = 0.20 <= 0.20).
+    fuzzy_5 = _generate((_value(0, "Pares"),), _page("PARIS"), lowercase_normalizer)
+    assert len(fuzzy_5) == 1
+    assert fuzzy_5[0].edit_distance == 1
+
+    # Explicitly allowing 1 edit below boundary enables fuzzy match on 4-char strings.
     candidates = _generate(
         (_value(0, "Reme"),),
         _page("ROME"),
         lowercase_normalizer,
-    )
-    rejected = _generate(
-        (_value(0, "Reme"),),
-        _page("ROME"),
-        lowercase_normalizer,
         alignment.OrderedAlignmentCandidateConfig(
-            max_edit_distance_below_boundary=0
+            max_edit_distance_below_boundary=1
         ),
     )
-
     assert len(candidates) == 1
     assert candidates[0].edit_distance == 1
     assert not candidates[0].exact
-    assert rejected == ()
 
 
 def test_boundary_zero_routes_short_value_through_cer(
@@ -220,39 +227,11 @@ def test_boundary_zero_routes_short_value_through_cer(
             query_length_boundary=0,
             max_cer_at_or_above_boundary=1.0,
             max_edit_distance_below_boundary=0,
-            min_fuzzy_query_length=0,
         ),
     )
 
     assert len(candidates) == 1
     assert candidates[0].cer_int == alignment.CER_SCALE
-
-
-def test_ordered_alignment_requires_exact_match_below_min_fuzzy_query_length(
-    lowercase_normalizer,
-) -> None:
-    # Default min_fuzzy_query_length=4 rejects 2-char "45" -> "40" and 3-char "115" -> "116".
-    assert _generate((_value(0, "45"),), _page("40"), lowercase_normalizer) == ()
-    assert _generate((_value(0, "115"),), _page("116"), lowercase_normalizer) == ()
-
-    # Exact match for a short string still succeeds.
-    exact = _generate((_value(0, "45"),), _page("45"), lowercase_normalizer)
-    assert len(exact) == 1
-    assert exact[0].exact is True
-
-    # Disabling via min_fuzzy_query_length=0 re-enables fuzzy match on short strings.
-    relaxed = _generate(
-        (_value(0, "45"),),
-        _page("40"),
-        lowercase_normalizer,
-        alignment.OrderedAlignmentCandidateConfig(min_fuzzy_query_length=0),
-    )
-    assert len(relaxed) == 1
-    assert relaxed[0].edit_distance == 1
-
-    # Negative min_fuzzy_query_length is rejected.
-    with pytest.raises(ValueError, match="min_fuzzy_query_length"):
-        alignment.OrderedAlignmentCandidateConfig(min_fuzzy_query_length=-1)
 
 
 def test_aligner_preserves_recursive_json_order_and_normalizes_both_sides(

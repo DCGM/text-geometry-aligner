@@ -24,10 +24,9 @@ from .utils import (
 class OrderedAlignmentCandidateConfig:
     """Per-value acceptance limits after one ordered global alignment."""
 
-    query_length_boundary: int = 6
+    query_length_boundary: int = 5
     max_cer_at_or_above_boundary: float = 0.20
-    max_edit_distance_below_boundary: int = 1
-    min_fuzzy_query_length: int = 4
+    max_edit_distance_below_boundary: int = 0
 
     def __post_init__(self) -> None:
         if self.query_length_boundary < 0:
@@ -38,8 +37,6 @@ class OrderedAlignmentCandidateConfig:
             raise ValueError(
                 "max_edit_distance_below_boundary must not be negative"
             )
-        if self.min_fuzzy_query_length < 0:
-            raise ValueError("min_fuzzy_query_length must not be negative")
 
     def accepts(
         self,
@@ -47,8 +44,6 @@ class OrderedAlignmentCandidateConfig:
         query_reference_length: int,
         boundary_length: int,
     ) -> bool:
-        if boundary_length < self.min_fuzzy_query_length:
-            return edit_distance == 0
         if boundary_length >= self.query_length_boundary:
             return (
                 edit_distance / query_reference_length

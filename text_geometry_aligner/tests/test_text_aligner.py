@@ -1119,8 +1119,8 @@ def test_min_similarity_rejects_a_different_short_word(
                         "j",
                         "--json-output-dir",
                         "o",
-                        "--fuzzy-min-query-length",
-                        "0",
+                        "--fuzzy-max-edit-distance-below-boundary",
+                        "1",
                     ]
                 )
             ),
@@ -1140,7 +1140,7 @@ def test_min_similarity_rejects_a_different_short_word(
     )
 
 
-def test_default_fuzzy_min_query_length_rejects_short_fuzzy_matches(
+def test_default_fuzzy_boundary_requires_exact_match_for_short_strings(
     lowercase_normalizer, alignment_output
 ) -> None:
     def aligner(extra_args=()):
@@ -1163,7 +1163,7 @@ def test_default_fuzzy_min_query_length_rejects_short_fuzzy_matches(
         )
 
     default_aligner = aligner()
-    # "45" must not fuzzy-match "40" under the default min_fuzzy_query_length=4.
+    # "45" must not fuzzy-match "40" under default exact-below-5 matching.
     assert (
         alignment_output(
             default_aligner,
@@ -1176,12 +1176,20 @@ def test_default_fuzzy_min_query_length_rejects_short_fuzzy_matches(
         default_aligner,
         default_aligner.align_data(_page("45"), {"page": "45"}),
     )["page_bbox"]
-    # CLI --fuzzy-min-query-length 0 re-enables fuzzy matching for short strings.
-    relaxed_aligner = aligner(("--fuzzy-min-query-length", "0"))
+    # 5-char word fuzzy-matches under plain 0.20 CER.
     assert alignment_output(
-        relaxed_aligner,
-        relaxed_aligner.align_data(_page("40"), {"page": "45"}),
-    )["page_bbox"]
+        default_aligner,
+        default_aligner.align_data(_page("pares"), {"city": "paris"}),
+    )["city_bbox"]
+    # Raising --fuzzy-query-length-boundary to 6 requires exact match for 5-char words too.
+    strict_aligner = aligner(("--fuzzy-query-length-boundary", "6"))
+    assert (
+        alignment_output(
+            strict_aligner,
+            strict_aligner.align_data(_page("pares"), {"city": "paris"}),
+        )["city_bbox"]
+        is None
+    )
 
 
 def test_text_aligner_validates_new_options() -> None:
