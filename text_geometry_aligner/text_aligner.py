@@ -761,10 +761,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fuzzy-query-length-boundary",
         type=int,
-        default=5,
-        help="Minimum non-whitespace query length for CER fuzzy matching; "
-        "shorter queries use --fuzzy-max-edit-distance-below-boundary "
-        "(default: 5, so 1-4 chars require exact match)",
+        default=0,
+        help="Length boundary between edit-distance and CER rules (default: 0, plain CER)",
     )
     parser.add_argument(
         "--fuzzy-max-cer-at-or-above-boundary",
@@ -776,7 +774,14 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--fuzzy-max-edit-distance-below-boundary",
         type=int,
         default=0,
-        help="Maximum edit distance below the boundary (default: 0, exact match)",
+        help="Maximum edit distance below the boundary (default: 0)",
+    )
+    parser.add_argument(
+        "--fuzzy-max-exact-match-length",
+        type=int,
+        default=4,
+        help="Maximum non-whitespace query length requiring exact matching "
+        "(0 disables; default: 4)",
     )
     parser.add_argument(
         "--fuzzy-max-candidates-per-value",
@@ -908,6 +913,7 @@ def _build_candidate_generator(
                 max_edit_distance_below_boundary=(
                     args.fuzzy_max_edit_distance_below_boundary
                 ),
+                max_exact_match_length=args.fuzzy_max_exact_match_length,
             )
         )
     fuzzy_config = FuzzyCandidateConfig(
@@ -918,6 +924,7 @@ def _build_candidate_generator(
         max_edit_distance_below_boundary=(
             args.fuzzy_max_edit_distance_below_boundary
         ),
+        max_exact_match_length=args.fuzzy_max_exact_match_length,
         max_candidates_per_value=args.fuzzy_max_candidates_per_value,
     )
     field_generator = CompositeCandidateGenerator(
@@ -932,7 +939,8 @@ def _build_candidate_generator(
             anchor_generator=OrderedAlignmentCandidateGenerator(OrderedAlignmentCandidateConfig(
                 query_length_boundary=args.fuzzy_query_length_boundary,
                 max_cer_at_or_above_boundary=args.fuzzy_max_cer_at_or_above_boundary,
-                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary)))
+                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary,
+                max_exact_match_length=args.fuzzy_max_exact_match_length)))
     return field_generator
 
 

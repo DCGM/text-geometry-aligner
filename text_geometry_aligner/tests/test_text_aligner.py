@@ -1119,8 +1119,12 @@ def test_min_similarity_rejects_a_different_short_word(
                         "j",
                         "--json-output-dir",
                         "o",
+                        "--fuzzy-query-length-boundary",
+                        "6",
                         "--fuzzy-max-edit-distance-below-boundary",
                         "1",
+                        "--fuzzy-max-exact-match-length",
+                        "0",
                     ]
                 )
             ),
@@ -1181,8 +1185,8 @@ def test_default_fuzzy_boundary_requires_exact_match_for_short_strings(
         default_aligner,
         default_aligner.align_data(_page("pares"), {"city": "paris"}),
     )["city_bbox"]
-    # Raising --fuzzy-query-length-boundary to 6 requires exact match for 5-char words too.
-    strict_aligner = aligner(("--fuzzy-query-length-boundary", "6"))
+    # Setting --fuzzy-max-exact-match-length 5 requires exact match up to 5 chars too.
+    strict_aligner = aligner(("--fuzzy-max-exact-match-length", "5"))
     assert (
         alignment_output(
             strict_aligner,

@@ -117,6 +117,7 @@ def test_short_query_uses_absolute_edit_distance_without_trigrams(
         alignment.FuzzyCandidateConfig(
             query_length_boundary=6,
             max_edit_distance_below_boundary=1,
+            max_exact_match_length=0,
             max_word_delta=0,
             max_start_shift=0,
         ),
@@ -127,14 +128,14 @@ def test_short_query_uses_absolute_edit_distance_without_trigrams(
     assert candidates[0].source == "fuzzy-length-fallback"
 
 
-def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
+def test_default_config_requires_exact_match_up_to_max_exact_match_length(
     lowercase_normalizer,
 ) -> None:
     default_config = alignment.FuzzyCandidateConfig(
         max_word_delta=0,
         max_start_shift=0,
     )
-    # 1–4 char strings require exact match via query_length_boundary=5
+    # 1–4 char strings require exact match via max_exact_match_length=4
     # (even if max_cer_at_or_above_boundary is raised above 0.25).
     assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
     assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
@@ -160,9 +161,9 @@ def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
     assert len(fuzzy_5) == 1
     assert fuzzy_5[0].edit_distance == 1
 
-    # Raising query_length_boundary extends exact-only matching to that length.
+    # Raising max_exact_match_length=6 requires exact match up to 6 chars (7+ uses CER).
     stricter_config = alignment.FuzzyCandidateConfig(
-        query_length_boundary=7,
+        max_exact_match_length=6,
         max_word_delta=0,
         max_start_shift=0,
     )
@@ -171,6 +172,9 @@ def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
     fuzzy_7 = _generate("abcdefg", _page("abcxefg"), stricter_config, lowercase_normalizer)
     assert len(fuzzy_7) == 1
     assert fuzzy_7[0].edit_distance == 1
+
+    with pytest.raises(ValueError, match="max_exact_match_length"):
+        alignment.FuzzyCandidateConfig(max_exact_match_length=-1)
 
 
 def test_boundary_zero_routes_one_character_query_through_cer(
@@ -182,6 +186,7 @@ def test_boundary_zero_routes_one_character_query_through_cer(
         alignment.FuzzyCandidateConfig(
             query_length_boundary=0,
             max_cer_at_or_above_boundary=1.0,
+            max_exact_match_length=0,
             max_word_delta=0,
             max_start_shift=0,
         ),
@@ -229,6 +234,7 @@ def test_candidate_cap_prefers_distinct_occurrences(lowercase_normalizer) -> Non
         alignment.FuzzyCandidateConfig(
             query_length_boundary=6,
             max_edit_distance_below_boundary=1,
+            max_exact_match_length=0,
             max_candidates_per_value=2,
             max_word_delta=0,
             max_start_shift=0,

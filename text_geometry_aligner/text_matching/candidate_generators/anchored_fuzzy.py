@@ -31,9 +31,10 @@ logger = logging.getLogger(__name__)
 class FuzzyCandidateConfig:
     """Acceptance and retrieval limits for bounded fuzzy matching."""
 
-    query_length_boundary: int = 5
+    query_length_boundary: int = 0
     max_cer_at_or_above_boundary: float = 0.20
     max_edit_distance_below_boundary: int = 0
+    max_exact_match_length: int = 4
     max_candidates_per_value: int = 5
     max_start_hypotheses: int = 12
     max_word_delta: int = 2
@@ -49,6 +50,8 @@ class FuzzyCandidateConfig:
             raise ValueError("max_cer_at_or_above_boundary must be within [0, 1]")
         if self.max_edit_distance_below_boundary < 0:
             raise ValueError("max_edit_distance_below_boundary must not be negative")
+        if self.max_exact_match_length < 0:
+            raise ValueError("max_exact_match_length must not be negative")
         for name in (
             "max_candidates_per_value",
             "max_start_hypotheses",
@@ -412,6 +415,8 @@ class AnchoredFuzzyTextCandidateGenerator(CandidateGenerator):
         query_reference_length: int,
         boundary_length: int,
     ) -> int:
+        if boundary_length <= self.config.max_exact_match_length:
+            return 0
         if boundary_length >= self.config.query_length_boundary:
             return math.floor(
                 self.config.max_cer_at_or_above_boundary
@@ -426,6 +431,8 @@ class AnchoredFuzzyTextCandidateGenerator(CandidateGenerator):
         query_reference_length: int,
         boundary_length: int,
     ) -> bool:
+        if boundary_length <= self.config.max_exact_match_length:
+            return edit_distance == 0
         if boundary_length >= self.config.query_length_boundary:
             return (
                 edit_distance / query_reference_length

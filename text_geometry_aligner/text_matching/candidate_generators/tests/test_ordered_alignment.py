@@ -189,8 +189,7 @@ def test_per_value_threshold_rejects_bad_part_without_losing_later_match(
 def test_fuzzy_value_uses_the_shared_boundary_tolerances(
     lowercase_normalizer,
 ) -> None:
-    # Default config requires exact match below query_length_boundary=4
-    # (and at length 4 under default 0.20 CER).
+    # Default config requires exact match up to max_exact_match_length=4.
     assert _generate((_value(0, "45"),), _page("40"), lowercase_normalizer) == ()
     assert _generate((_value(0, "Reme"),), _page("ROME"), lowercase_normalizer) == ()
 
@@ -203,7 +202,7 @@ def test_fuzzy_value_uses_the_shared_boundary_tolerances(
     assert len(fuzzy_5) == 1
     assert fuzzy_5[0].edit_distance == 1
 
-    # Explicitly allowing 1 edit below boundary=6 enables fuzzy match on 4-char strings.
+    # Explicitly allowing 1 edit below boundary=6 with max_exact_match_length=0 enables fuzzy match on 4-char strings.
     candidates = _generate(
         (_value(0, "Reme"),),
         _page("ROME"),
@@ -211,6 +210,7 @@ def test_fuzzy_value_uses_the_shared_boundary_tolerances(
         alignment.OrderedAlignmentCandidateConfig(
             query_length_boundary=6,
             max_edit_distance_below_boundary=1,
+            max_exact_match_length=0,
         ),
     )
     assert len(candidates) == 1
@@ -229,6 +229,7 @@ def test_boundary_zero_routes_short_value_through_cer(
             query_length_boundary=0,
             max_cer_at_or_above_boundary=1.0,
             max_edit_distance_below_boundary=0,
+            max_exact_match_length=0,
         ),
     )
 
