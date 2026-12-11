@@ -925,12 +925,11 @@ def _build_candidate_generator(
         )
     )
     if args.candidate_generator == "ordered-groups":
-        return OrderedGroupsCandidateGenerator(field_generator, group_depth=args.ordered_group_depth,
+        return OrderedGroupsCandidateGenerator(
+            field_generator,
+            group_depth=args.ordered_group_depth,
             reading_order=ColumnReadingOrder() if args.ordered_group_columns else None,
-            anchor_generator=OrderedAlignmentCandidateGenerator(OrderedAlignmentCandidateConfig(
-                query_length_boundary=args.fuzzy_query_length_boundary,
-                max_cer_at_or_above_boundary=args.fuzzy_max_cer_at_or_above_boundary,
-                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary)))
+        )
     return field_generator
 
 

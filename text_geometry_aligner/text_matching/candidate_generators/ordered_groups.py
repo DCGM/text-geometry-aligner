@@ -8,7 +8,6 @@ from ...models import AlignmentRegion
 from ..alto_text_index import ALTOTextIndex
 from ..candidate import AlignmentCandidate
 from .base import CandidateGenerator
-from .ordered_alignment import OrderedAlignmentCandidateGenerator
 from .utils import replace_candidate_id
 from ..column_order import ColumnReadingOrder
 
@@ -16,10 +15,11 @@ from ..column_order import ColumnReadingOrder
 class OrderedGroupsCandidateGenerator(CandidateGenerator):
     """A lightweight sequential mode for lists of records with unordered fields.
 
-    Pick the longest field with a normal text candidate as each record's anchor.
-    Run the existing fast global ordered alignment only on those anchors. Other
-    fields retain their best text quality and take the candidate geometrically
-    closest to their own anchor. Unanchored groups stay unmatched. An optional
+    Pick the longest field with a normal text candidate as each record's anchor,
+    then select the globally optimal monotonically ordered, non-overlapping chain
+    of anchor candidates directly from `field_generator`'s spans. Other fields
+    retain their best text quality and take the candidate geometrically closest
+    to their own anchor. Unanchored groups stay unmatched. An optional
     reading-order helper can handle clear columns; no application field names
     are interpreted. This produces review hints,
     not a guarantee of correct alignment for complex layouts.
@@ -32,7 +32,7 @@ class OrderedGroupsCandidateGenerator(CandidateGenerator):
             raise ValueError("group_depth must be a positive integer")
         self.field_generator = field_generator
         self.group_depth = group_depth
-        self.anchor_generator = anchor_generator or OrderedAlignmentCandidateGenerator()
+        self.anchor_generator = anchor_generator
         self.reading_order = reading_order
 
     def prepare_page(self, page):
@@ -54,9 +54,11 @@ class OrderedGroupsCandidateGenerator(CandidateGenerator):
             if available:
                 anchors.append(max(available, key=lambda region: (
                     max(c.query_length for c in by_region[region.region_id]), -region.region_id)))
-        located = {candidate.region_id: candidate for candidate in
-                   self.anchor_generator.generate(anchors, alto_index)}
-        _recover_missed_anchors(anchors, located, by_region, len(alto_index.page.words))
+        if self.anchor_generator is not None:
+            located = {candidate.region_id: candidate for candidate in
+                       self.anchor_generator.generate(anchors, alto_index)}
+        else:
+            located = _select_ordered_anchors(anchors, by_region)
         output = []
         anchor_by_group = {tuple(r.json_text_path[:self.group_depth]): located[r.region_id]
                            for r in anchors if r.region_id in located}
@@ -82,49 +84,53 @@ class OrderedGroupsCandidateGenerator(CandidateGenerator):
         return tuple(replace_candidate_id(candidate, i) for i, candidate in enumerate(output))
 
 
-def _recover_missed_anchors(
+def _select_ordered_anchors(
     anchors: Sequence[AlignmentRegion],
-    located: dict[int, AlignmentCandidate],
     by_region: dict[int, list[AlignmentCandidate]],
-    word_count: int,
-) -> None:
-    """Recover anchors dropped by global ordered alignment using bounded field candidates.
+) -> dict[int, AlignmentCandidate]:
+    """Select the highest-scoring monotonic, non-overlapping chain of anchor candidates."""
+    nodes: list[tuple[int, AlignmentCandidate]] = []
+    for group_index, region in enumerate(anchors):
+        for candidate in by_region.get(region.region_id, ()):
+            nodes.append((group_index, candidate))
+    if not nodes:
+        return {}
 
-    For each missed anchor in group order, accept the best candidate from
-    `by_region` that fits strictly between the nearest preceding and following
-    located anchors, preserving monotonic group order.
-    """
-    if not anchors or len(located) == len(anchors) or word_count <= 0:
-        return
-    for index, region in enumerate(anchors):
-        if region.region_id in located:
-            continue
-        candidates = by_region.get(region.region_id)
-        if not candidates:
-            continue
-        min_start = 0
-        for prev in reversed(anchors[:index]):
-            prev_cand = located.get(prev.region_id)
-            if prev_cand is not None:
-                min_start = prev_cand.end_word + 1
-                break
-        max_end = word_count - 1
-        for nxt in anchors[index + 1:]:
-            next_cand = located.get(nxt.region_id)
-            if next_cand is not None:
-                max_end = next_cand.start_word - 1
-                break
-        if min_start > max_end:
-            continue
-        bounded = [
-            c for c in candidates
-            if c.start_word >= min_start and c.end_word <= max_end
-        ]
-        if not bounded:
-            continue
-        quality = max((c.quality_chars, c.exact) for c in bounded)
-        best = [c for c in bounded if (c.quality_chars, c.exact) == quality]
-        located[region.region_id] = min(best, key=lambda c: (c.start_word, c.end_word))
+    scores: list[tuple[int, int, int, int, int]] = []
+    parents: list[int | None] = []
+    best_index = 0
+
+    for i, (group_i, cand_i) in enumerate(nodes):
+        best_score = (1, cand_i.quality_chars, int(cand_i.exact),
+                      -cand_i.start_word, -cand_i.end_word)
+        best_parent: int | None = None
+        for j in range(i):
+            group_j, cand_j = nodes[j]
+            if group_j == group_i or cand_j.end_word >= cand_i.start_word:
+                continue
+            prev = scores[j]
+            score = (
+                prev[0] + 1,
+                prev[1] + cand_i.quality_chars,
+                prev[2] + int(cand_i.exact),
+                prev[3] - cand_i.start_word,
+                prev[4] - cand_i.end_word,
+            )
+            if score > best_score:
+                best_score = score
+                best_parent = j
+        scores.append(best_score)
+        parents.append(best_parent)
+        if best_score > scores[best_index]:
+            best_index = i
+
+    located: dict[int, AlignmentCandidate] = {}
+    cursor: int | None = best_index
+    while cursor is not None:
+        _, cand = nodes[cursor]
+        located[cand.region_id] = cand
+        cursor = parents[cursor]
+    return located
 
 
 def _bounds(candidate, index):
