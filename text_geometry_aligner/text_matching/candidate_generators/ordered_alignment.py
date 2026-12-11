@@ -24,7 +24,7 @@ from .utils import (
 class OrderedAlignmentCandidateConfig:
     """Per-value acceptance limits after one ordered global alignment."""
 
-    query_length_boundary: int = 4
+    query_length_boundary: int = 5
     max_cer_at_or_above_boundary: float = 0.20
     max_edit_distance_below_boundary: int = 0
 

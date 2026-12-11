@@ -134,12 +134,18 @@ def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
         max_word_delta=0,
         max_start_shift=0,
     )
-    # 1–3 char strings require exact match via query_length_boundary=4;
-    # 4-char strings also require exact match under default 0.20 CER.
+    # 1–4 char strings require exact match via query_length_boundary=5
+    # (even if max_cer_at_or_above_boundary is raised above 0.25).
     assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
     assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
     assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
     assert _generate("1945", _page("1946"), default_config, lowercase_normalizer) == ()
+    high_cer_config = alignment.FuzzyCandidateConfig(
+        max_cer_at_or_above_boundary=0.30,
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    assert _generate("1945", _page("1946"), high_cer_config, lowercase_normalizer) == ()
 
     # Exact matches still work through the composite exact + fuzzy generator.
     exact_candidates = _combined_generator(default_config).generate(

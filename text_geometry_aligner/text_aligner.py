@@ -761,10 +761,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fuzzy-query-length-boundary",
         type=int,
-        default=4,
+        default=5,
         help="Minimum non-whitespace query length for CER fuzzy matching; "
         "shorter queries use --fuzzy-max-edit-distance-below-boundary "
-        "(default: 4)",
+        "(default: 5, so 1-4 chars require exact match)",
     )
     parser.add_argument(
         "--fuzzy-max-cer-at-or-above-boundary",
