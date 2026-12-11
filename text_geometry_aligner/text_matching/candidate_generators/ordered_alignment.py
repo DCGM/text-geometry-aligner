@@ -108,6 +108,7 @@ class OrderedAlignmentCandidateGenerator(CandidateGenerator):
                     end_word,
                     alto_index,
                     distance_function,
+                    owned_words=owned_words,
                 )
             )
             char_interval = alto_index.char_interval_for_word_interval(
@@ -266,14 +267,17 @@ def _trim_misaligned_edge_words(
     end_word: int,
     alto_index: ALTOTextIndex,
     distance_function: Any,
+    owned_words: Sequence[int] = (),
 ) -> tuple[int, int, str, int]:
     """Remove edge words consumed only because the global edit path is tied.
 
     A minimum-edit character alignment is not unique. For example, when a
     complete ALTO word is inserted after a JSON value, an equally optimal edit
-    path may align the final characters of that value into the inserted word.
-    Greedily removing an edge is safe only when it strictly improves that
-    value's own edit distance.
+    path may align the final characters of that value into the inserted word,
+    or scatter a few characters into a distant word across an unowned gap.
+    Greedily trimming one edge word or jumping across unowned gaps between
+    owned words is safe whenever it strictly improves that value's own edit
+    distance.
     """
 
     def score(
@@ -289,23 +293,50 @@ def _trim_misaligned_edge_words(
             int(distance_function(normalized_query, matched_text)),
         )
 
+    sorted_owned = tuple(sorted(set(owned_words)))
+    gap_starts = tuple(
+        sorted_owned[index]
+        for index in range(1, len(sorted_owned))
+        if sorted_owned[index] > sorted_owned[index - 1] + 1
+    )
+    gap_ends = tuple(
+        sorted_owned[index - 1]
+        for index in range(1, len(sorted_owned))
+        if sorted_owned[index] > sorted_owned[index - 1] + 1
+    )
+
     matched_text, edit_distance = score(start_word, end_word)
     while start_word < end_word:
-        left_text, left_distance = score(start_word + 1, end_word)
-        right_text, right_distance = score(start_word, end_word - 1)
-        best_distance, side = min(
-            (left_distance, "left"),
-            (right_distance, "right"),
-        )
-        if best_distance >= edit_distance:
+        proposals: list[tuple[int, int]] = [
+            (start_word + 1, end_word),
+            (start_word, end_word - 1),
+        ]
+        for candidate_start in gap_starts:
+            if start_word < candidate_start <= end_word:
+                proposals.append((candidate_start, end_word))
+        for candidate_end in gap_ends:
+            if start_word <= candidate_end < end_word:
+                proposals.append((start_word, candidate_end))
+
+        best: Optional[tuple[int, int, int, int, str]] = None
+        for candidate_start, candidate_end in dict.fromkeys(proposals):
+            candidate_text, candidate_distance = score(
+                candidate_start,
+                candidate_end,
+            )
+            ranked = (
+                candidate_distance,
+                candidate_end - candidate_start,
+                candidate_start,
+                candidate_end,
+                candidate_text,
+            )
+            if best is None or ranked < best:
+                best = ranked
+
+        if best is None or best[0] >= edit_distance:
             break
-        if side == "left":
-            start_word += 1
-            matched_text = left_text
-        else:
-            end_word -= 1
-            matched_text = right_text
-        edit_distance = best_distance
+        edit_distance, _, start_word, end_word, matched_text = best
 
     return start_word, end_word, matched_text, edit_distance
 
