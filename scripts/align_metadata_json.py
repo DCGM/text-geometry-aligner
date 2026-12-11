@@ -95,7 +95,7 @@ def main() -> None:
     aligner = MetadataTextAligner(
         candidate_generator=CompositeCandidateGenerator((
             ExactTextCandidateGenerator(),
-            AnchoredFuzzyTextCandidateGenerator(FuzzyCandidateConfig(max_cer_at_or_above_boundary=args.max_cer)),
+            AnchoredFuzzyTextCandidateGenerator(FuzzyCandidateConfig(max_cer=args.max_cer)),
         )),
         candidate_selector=CPSATCandidateSelector(),
         normalizer=TextNormalizationPipeline.from_optional_names(["lowercase", "strip-punctuation"]),

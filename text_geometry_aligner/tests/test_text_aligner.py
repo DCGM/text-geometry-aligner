@@ -336,9 +336,8 @@ def test_matching_strategy_arguments_are_exposed() -> None:
     assert "--candidate-generator" in option_strings
     assert "--candidate-selector" in option_strings
     assert "--overwrite-existing-geometry" in option_strings
-    assert "--fuzzy-query-length-boundary" in option_strings
-    assert "--fuzzy-max-cer-at-or-above-boundary" in option_strings
-    assert "--fuzzy-max-edit-distance-below-boundary" in option_strings
+    assert "--fuzzy-max-cer" in option_strings
+    assert "--fuzzy-max-exact-match-length" in option_strings
 
     required_arguments = [
         "--alto-dir",
@@ -426,7 +425,7 @@ def test_cli_factories_build_selected_matching_strategies() -> None:
             *required_arguments,
             "--candidate-generator",
             "exact",
-            "--fuzzy-query-length-boundary",
+            "--fuzzy-max-exact-match-length",
             "-1",
         ]
     )
@@ -1119,10 +1118,8 @@ def test_min_similarity_rejects_a_different_short_word(
                         "j",
                         "--json-output-dir",
                         "o",
-                        "--fuzzy-query-length-boundary",
-                        "6",
-                        "--fuzzy-max-edit-distance-below-boundary",
-                        "1",
+                        "--fuzzy-max-cer",
+                        "1.0",
                         "--fuzzy-max-exact-match-length",
                         "0",
                     ]
