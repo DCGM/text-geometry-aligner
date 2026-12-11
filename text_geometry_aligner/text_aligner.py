@@ -777,6 +777,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="Maximum edit distance below the boundary",
     )
     parser.add_argument(
+        "--fuzzy-min-query-length",
+        type=int,
+        default=4,
+        help="Minimum non-whitespace query length for fuzzy matching; shorter "
+        "queries require exact matching (0 disables; default: 4)",
+    )
+    parser.add_argument(
         "--fuzzy-max-candidates-per-value",
         type=int,
         default=5,
@@ -906,6 +913,7 @@ def _build_candidate_generator(
                 max_edit_distance_below_boundary=(
                     args.fuzzy_max_edit_distance_below_boundary
                 ),
+                min_fuzzy_query_length=args.fuzzy_min_query_length,
             )
         )
     fuzzy_config = FuzzyCandidateConfig(
@@ -916,6 +924,7 @@ def _build_candidate_generator(
         max_edit_distance_below_boundary=(
             args.fuzzy_max_edit_distance_below_boundary
         ),
+        min_fuzzy_query_length=args.fuzzy_min_query_length,
         max_candidates_per_value=args.fuzzy_max_candidates_per_value,
     )
     field_generator = CompositeCandidateGenerator(
@@ -930,7 +939,8 @@ def _build_candidate_generator(
             anchor_generator=OrderedAlignmentCandidateGenerator(OrderedAlignmentCandidateConfig(
                 query_length_boundary=args.fuzzy_query_length_boundary,
                 max_cer_at_or_above_boundary=args.fuzzy_max_cer_at_or_above_boundary,
-                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary)))
+                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary,
+                min_fuzzy_query_length=args.fuzzy_min_query_length)))
     return field_generator
 
 

@@ -131,6 +131,7 @@ def test_boundary_zero_routes_one_character_query_through_cer(
         alignment.FuzzyCandidateConfig(
             query_length_boundary=0,
             max_cer_at_or_above_boundary=1.0,
+            min_fuzzy_query_length=0,
             max_word_delta=0,
             max_start_shift=0,
         ),
@@ -138,6 +139,42 @@ def test_boundary_zero_routes_one_character_query_through_cer(
     )
     assert len(candidates) == 1
     assert candidates[0].cer_int == alignment.CER_SCALE
+
+
+def test_short_queries_below_min_fuzzy_query_length_require_exact_match(
+    lowercase_normalizer,
+) -> None:
+    default_config = alignment.FuzzyCandidateConfig(
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    # 1-, 2-, and 3-char queries do not fuzzy-match by default (min_fuzzy_query_length=4).
+    assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
+    assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
+    assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
+
+    # Exact matches still work through the composite exact + fuzzy generator.
+    composite = _combined_generator(default_config)
+    exact_candidates = composite.generate(
+        (_value(0, "45"),),
+        alignment.ALTOTextIndex(_page("45"), lowercase_normalizer),
+    )
+    assert len(exact_candidates) == 1
+    assert exact_candidates[0].exact is True
+
+    # Setting min_fuzzy_query_length=0 re-enables fuzzy matching for short strings.
+    relaxed_config = alignment.FuzzyCandidateConfig(
+        min_fuzzy_query_length=0,
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    relaxed = _generate("45", _page("40"), relaxed_config, lowercase_normalizer)
+    assert len(relaxed) == 1
+    assert relaxed[0].edit_distance == 1
+
+    # Negative min_fuzzy_query_length is rejected.
+    with pytest.raises(ValueError, match="min_fuzzy_query_length"):
+        alignment.FuzzyCandidateConfig(min_fuzzy_query_length=-1)
 
 
 def test_query_at_boundary_uses_cer(lowercase_normalizer, caplog) -> None:

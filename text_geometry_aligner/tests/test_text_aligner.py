@@ -1112,7 +1112,16 @@ def test_min_similarity_rejects_a_different_short_word(
         return alignment.TextAligner(
             candidate_generator=aligner_module._build_candidate_generator(
                 aligner_module.build_argument_parser().parse_args(
-                    ["--alto-dir", "a", "--input-dir", "j", "--json-output-dir", "o"]
+                    [
+                        "--alto-dir",
+                        "a",
+                        "--input-dir",
+                        "j",
+                        "--json-output-dir",
+                        "o",
+                        "--fuzzy-min-query-length",
+                        "0",
+                    ]
                 )
             ),
             candidate_selector=alignment.CPSATCandidateSelector(),
@@ -1129,6 +1138,50 @@ def test_min_similarity_rejects_a_different_short_word(
         alignment_output(strict, strict.align_data(page, data))["partNumber_bbox"]
         is None
     )
+
+
+def test_default_fuzzy_min_query_length_rejects_short_fuzzy_matches(
+    lowercase_normalizer, alignment_output
+) -> None:
+    def aligner(extra_args=()):
+        return alignment.TextAligner(
+            candidate_generator=aligner_module._build_candidate_generator(
+                aligner_module.build_argument_parser().parse_args(
+                    [
+                        "--alto-dir",
+                        "a",
+                        "--input-dir",
+                        "j",
+                        "--json-output-dir",
+                        "o",
+                        *extra_args,
+                    ]
+                )
+            ),
+            candidate_selector=alignment.CPSATCandidateSelector(),
+            normalizer=lowercase_normalizer,
+        )
+
+    default_aligner = aligner()
+    # "45" must not fuzzy-match "40" under the default min_fuzzy_query_length=4.
+    assert (
+        alignment_output(
+            default_aligner,
+            default_aligner.align_data(_page("40"), {"page": "45"}),
+        )["page_bbox"]
+        is None
+    )
+    # Exact match for "45" still aligns.
+    assert alignment_output(
+        default_aligner,
+        default_aligner.align_data(_page("45"), {"page": "45"}),
+    )["page_bbox"]
+    # CLI --fuzzy-min-query-length 0 re-enables fuzzy matching for short strings.
+    relaxed_aligner = aligner(("--fuzzy-min-query-length", "0"))
+    assert alignment_output(
+        relaxed_aligner,
+        relaxed_aligner.align_data(_page("40"), {"page": "45"}),
+    )["page_bbox"]
 
 
 def test_text_aligner_validates_new_options() -> None:
