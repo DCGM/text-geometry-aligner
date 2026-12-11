@@ -58,3 +58,76 @@ def test_cli_builds_the_optional_generator():
     args = build_argument_parser().parse_args(['--input-dir', 'in', '--alto-dir', 'alto',
         '--json-output-dir', 'out', '--candidate-generator', 'ordered-groups', '--ordered-group-depth', '2'])
     assert isinstance(_build_candidate_generator(args), alignment.OrderedGroupsCandidateGenerator)
+
+
+def test_missed_anchor_is_recovered_within_neighbor_bounds(lowercase_normalizer):
+    class _DropMiddleAnchor(alignment.CandidateGenerator):
+        def generate(self, regions, alto_index):
+            keep = [r for r in regions if r.json_text_path[1] != 1]
+            return alignment.OrderedAlignmentCandidateGenerator().generate(keep, alto_index)
+
+    data = {
+        'entries': [
+            {'title': 'First Entry', 'page': '1'},
+            {'title': 'Second Entry', 'author': 'Keim', 'page': '17'},
+            {'title': 'Third Entry', 'page': '45'},
+        ]
+    }
+    words = [
+        ('First', 0, 0), ('Entry', 15, 0), ('1', 100, 0),
+        ('Keim', 0, 20), ('Second', 20, 20), ('Entry', 40, 20), ('17', 100, 20),
+        ('Third', 0, 40), ('Entry', 15, 40), ('45', 100, 40),
+    ]
+    regions = alignment.JSONTextReader().from_data(data).regions
+    for region in regions:
+        region.input_text_normalized = lowercase_normalizer.normalize(str(region.input_text))
+    page = alignment.ALTOPage(
+        source_path=Path('test.xml'),
+        words=tuple(
+            alignment.ALTOWord(index=i, text=text, bbox=alignment.BoundingBox(x, y, 9, 10))
+            for i, (text, x, y) in enumerate(words)
+        ),
+    )
+    generator = alignment.OrderedGroupsCandidateGenerator(
+        alignment.ExactTextCandidateGenerator(),
+        anchor_generator=_DropMiddleAnchor(),
+    )
+    candidates = generator.generate(regions, alignment.ALTOTextIndex(page, lowercase_normalizer))
+    by_path = {c.json_text_path[1:]: c.start_word for c in candidates}
+    assert by_path[(1, 'title')] == 4
+    assert by_path[(1, 'author')] == 3
+    assert by_path[(1, 'page')] == 6
+
+
+def test_missed_anchor_outside_neighbor_bounds_is_not_recovered(lowercase_normalizer):
+    class _DropMiddleAnchor(alignment.CandidateGenerator):
+        def generate(self, regions, alto_index):
+            keep = [r for r in regions if r.json_text_path[1] != 1]
+            return alignment.OrderedAlignmentCandidateGenerator().generate(keep, alto_index)
+
+    data = {
+        'entries': [
+            {'title': 'First'},
+            {'title': 'OutOfOrder'},
+            {'title': 'Third'},
+        ]
+    }
+    # OutOfOrder appears AFTER Third, so it violates the neighbor bounds [1, 0].
+    words = [('First', 0, 0), ('Third', 0, 20), ('OutOfOrder', 0, 40)]
+    regions = alignment.JSONTextReader().from_data(data).regions
+    for region in regions:
+        region.input_text_normalized = lowercase_normalizer.normalize(str(region.input_text))
+    page = alignment.ALTOPage(
+        source_path=Path('test.xml'),
+        words=tuple(
+            alignment.ALTOWord(index=i, text=text, bbox=alignment.BoundingBox(x, y, 9, 10))
+            for i, (text, x, y) in enumerate(words)
+        ),
+    )
+    generator = alignment.OrderedGroupsCandidateGenerator(
+        alignment.ExactTextCandidateGenerator(),
+        anchor_generator=_DropMiddleAnchor(),
+    )
+    candidates = generator.generate(regions, alignment.ALTOTextIndex(page, lowercase_normalizer))
+    assert {(c.json_text_path[1], c.start_word) for c in candidates} == {(0, 0), (2, 1)}
+

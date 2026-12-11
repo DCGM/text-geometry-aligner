@@ -56,6 +56,7 @@ class OrderedGroupsCandidateGenerator(CandidateGenerator):
                     max(c.query_length for c in by_region[region.region_id]), -region.region_id)))
         located = {candidate.region_id: candidate for candidate in
                    self.anchor_generator.generate(anchors, alto_index)}
+        _recover_missed_anchors(anchors, located, by_region, len(alto_index.page.words))
         output = []
         anchor_by_group = {tuple(r.json_text_path[:self.group_depth]): located[r.region_id]
                            for r in anchors if r.region_id in located}
@@ -79,6 +80,51 @@ class OrderedGroupsCandidateGenerator(CandidateGenerator):
                     _distance(_bounds(candidate, alto_index), anchor_box),
                     abs(candidate.start_word - anchor.start_word), candidate.start_word)))
         return tuple(replace_candidate_id(candidate, i) for i, candidate in enumerate(output))
+
+
+def _recover_missed_anchors(
+    anchors: Sequence[AlignmentRegion],
+    located: dict[int, AlignmentCandidate],
+    by_region: dict[int, list[AlignmentCandidate]],
+    word_count: int,
+) -> None:
+    """Recover anchors dropped by global ordered alignment using bounded field candidates.
+
+    For each missed anchor in group order, accept the best candidate from
+    `by_region` that fits strictly between the nearest preceding and following
+    located anchors, preserving monotonic group order.
+    """
+    if not anchors or len(located) == len(anchors) or word_count <= 0:
+        return
+    for index, region in enumerate(anchors):
+        if region.region_id in located:
+            continue
+        candidates = by_region.get(region.region_id)
+        if not candidates:
+            continue
+        min_start = 0
+        for prev in reversed(anchors[:index]):
+            prev_cand = located.get(prev.region_id)
+            if prev_cand is not None:
+                min_start = prev_cand.end_word + 1
+                break
+        max_end = word_count - 1
+        for nxt in anchors[index + 1:]:
+            next_cand = located.get(nxt.region_id)
+            if next_cand is not None:
+                max_end = next_cand.start_word - 1
+                break
+        if min_start > max_end:
+            continue
+        bounded = [
+            c for c in candidates
+            if c.start_word >= min_start and c.end_word <= max_end
+        ]
+        if not bounded:
+            continue
+        quality = max((c.quality_chars, c.exact) for c in bounded)
+        best = [c for c in bounded if (c.quality_chars, c.exact) == quality]
+        located[region.region_id] = min(best, key=lambda c: (c.start_word, c.end_word))
 
 
 def _bounds(candidate, index):
