@@ -115,6 +115,7 @@ def test_short_query_uses_absolute_edit_distance_without_trigrams(
         "rome",
         _page("reme"),
         alignment.FuzzyCandidateConfig(
+            query_length_boundary=6,
             max_edit_distance_below_boundary=1,
             max_word_delta=0,
             max_start_shift=0,
@@ -133,8 +134,8 @@ def test_default_config_requires_exact_match_below_boundary_and_uses_cer_above(
         max_word_delta=0,
         max_start_shift=0,
     )
-    # 1–4 char strings require exact match by default (query_length_boundary=5,
-    # max_edit_distance_below_boundary=0).
+    # 1–3 char strings require exact match via query_length_boundary=4;
+    # 4-char strings also require exact match under default 0.20 CER.
     assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
     assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
     assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
@@ -220,6 +221,7 @@ def test_candidate_cap_prefers_distinct_occurrences(lowercase_normalizer) -> Non
         "rome",
         _page("reme", "noise", "reme"),
         alignment.FuzzyCandidateConfig(
+            query_length_boundary=6,
             max_edit_distance_below_boundary=1,
             max_candidates_per_value=2,
             max_word_delta=0,

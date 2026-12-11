@@ -189,7 +189,8 @@ def test_per_value_threshold_rejects_bad_part_without_losing_later_match(
 def test_fuzzy_value_uses_the_shared_boundary_tolerances(
     lowercase_normalizer,
 ) -> None:
-    # Default config requires exact match below query_length_boundary=5.
+    # Default config requires exact match below query_length_boundary=4
+    # (and at length 4 under default 0.20 CER).
     assert _generate((_value(0, "45"),), _page("40"), lowercase_normalizer) == ()
     assert _generate((_value(0, "Reme"),), _page("ROME"), lowercase_normalizer) == ()
 
@@ -202,13 +203,14 @@ def test_fuzzy_value_uses_the_shared_boundary_tolerances(
     assert len(fuzzy_5) == 1
     assert fuzzy_5[0].edit_distance == 1
 
-    # Explicitly allowing 1 edit below boundary enables fuzzy match on 4-char strings.
+    # Explicitly allowing 1 edit below boundary=6 enables fuzzy match on 4-char strings.
     candidates = _generate(
         (_value(0, "Reme"),),
         _page("ROME"),
         lowercase_normalizer,
         alignment.OrderedAlignmentCandidateConfig(
-            max_edit_distance_below_boundary=1
+            query_length_boundary=6,
+            max_edit_distance_below_boundary=1,
         ),
     )
     assert len(candidates) == 1

@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 class FuzzyCandidateConfig:
     """Acceptance and retrieval limits for bounded fuzzy matching."""
 
-    query_length_boundary: int = 5
+    query_length_boundary: int = 4
     max_cer_at_or_above_boundary: float = 0.20
     max_edit_distance_below_boundary: int = 0
     max_candidates_per_value: int = 5
