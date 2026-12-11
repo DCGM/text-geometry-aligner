@@ -186,30 +186,38 @@ def test_per_value_threshold_rejects_bad_part_without_losing_later_match(
     assert candidates[0].start_word == 1
 
 
-def test_fuzzy_value_uses_the_shared_boundary_tolerances(
+def test_fuzzy_value_uses_max_cer_and_max_exact_match_length(
     lowercase_normalizer,
 ) -> None:
+    # Default config requires exact match up to max_exact_match_length=4.
+    assert _generate((_value(0, "45"),), _page("40"), lowercase_normalizer) == ()
+    assert _generate((_value(0, "Reme"),), _page("ROME"), lowercase_normalizer) == ()
+
+    exact = _generate((_value(0, "45"),), _page("45"), lowercase_normalizer)
+    assert len(exact) == 1
+    assert exact[0].exact
+
+    # 5+ char strings use plain CER (1/5 = 0.20 <= 0.20).
+    fuzzy_5 = _generate((_value(0, "Pares"),), _page("PARIS"), lowercase_normalizer)
+    assert len(fuzzy_5) == 1
+    assert fuzzy_5[0].edit_distance == 1
+
+    # Disabling max_exact_match_length and allowing 0.25 CER enables 1 edit on 4-char strings.
     candidates = _generate(
         (_value(0, "Reme"),),
         _page("ROME"),
         lowercase_normalizer,
-    )
-    rejected = _generate(
-        (_value(0, "Reme"),),
-        _page("ROME"),
-        lowercase_normalizer,
         alignment.OrderedAlignmentCandidateConfig(
-            max_edit_distance_below_boundary=0
+            max_cer=0.25,
+            max_exact_match_length=0,
         ),
     )
-
     assert len(candidates) == 1
     assert candidates[0].edit_distance == 1
     assert not candidates[0].exact
-    assert rejected == ()
 
 
-def test_boundary_zero_routes_short_value_through_cer(
+def test_exact_match_length_zero_routes_short_value_through_cer(
     lowercase_normalizer,
 ) -> None:
     candidates = _generate(
@@ -217,9 +225,8 @@ def test_boundary_zero_routes_short_value_through_cer(
         _page("B"),
         lowercase_normalizer,
         alignment.OrderedAlignmentCandidateConfig(
-            query_length_boundary=0,
-            max_cer_at_or_above_boundary=1.0,
-            max_edit_distance_below_boundary=0,
+            max_cer=1.0,
+            max_exact_match_length=0,
         ),
     )
 

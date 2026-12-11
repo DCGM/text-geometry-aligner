@@ -336,9 +336,8 @@ def test_matching_strategy_arguments_are_exposed() -> None:
     assert "--candidate-generator" in option_strings
     assert "--candidate-selector" in option_strings
     assert "--overwrite-existing-geometry" in option_strings
-    assert "--fuzzy-query-length-boundary" in option_strings
-    assert "--fuzzy-max-cer-at-or-above-boundary" in option_strings
-    assert "--fuzzy-max-edit-distance-below-boundary" in option_strings
+    assert "--fuzzy-max-cer" in option_strings
+    assert "--fuzzy-max-exact-match-length" in option_strings
 
     required_arguments = [
         "--alto-dir",
@@ -426,7 +425,7 @@ def test_cli_factories_build_selected_matching_strategies() -> None:
             *required_arguments,
             "--candidate-generator",
             "exact",
-            "--fuzzy-query-length-boundary",
+            "--fuzzy-max-exact-match-length",
             "-1",
         ]
     )
@@ -1112,7 +1111,18 @@ def test_min_similarity_rejects_a_different_short_word(
         return alignment.TextAligner(
             candidate_generator=aligner_module._build_candidate_generator(
                 aligner_module.build_argument_parser().parse_args(
-                    ["--alto-dir", "a", "--input-dir", "j", "--json-output-dir", "o"]
+                    [
+                        "--alto-dir",
+                        "a",
+                        "--input-dir",
+                        "j",
+                        "--json-output-dir",
+                        "o",
+                        "--fuzzy-max-cer",
+                        "1.0",
+                        "--fuzzy-max-exact-match-length",
+                        "0",
+                    ]
                 )
             ),
             candidate_selector=alignment.CPSATCandidateSelector(),
@@ -1127,6 +1137,58 @@ def test_min_similarity_rejects_a_different_short_word(
     assert alignment_output(loose, loose.align_data(page, data))["partNumber_bbox"]
     assert (
         alignment_output(strict, strict.align_data(page, data))["partNumber_bbox"]
+        is None
+    )
+
+
+def test_default_fuzzy_boundary_requires_exact_match_for_short_strings(
+    lowercase_normalizer, alignment_output
+) -> None:
+    def aligner(extra_args=()):
+        return alignment.TextAligner(
+            candidate_generator=aligner_module._build_candidate_generator(
+                aligner_module.build_argument_parser().parse_args(
+                    [
+                        "--alto-dir",
+                        "a",
+                        "--input-dir",
+                        "j",
+                        "--json-output-dir",
+                        "o",
+                        *extra_args,
+                    ]
+                )
+            ),
+            candidate_selector=alignment.CPSATCandidateSelector(),
+            normalizer=lowercase_normalizer,
+        )
+
+    default_aligner = aligner()
+    # "45" must not fuzzy-match "40" under default exact-below-5 matching.
+    assert (
+        alignment_output(
+            default_aligner,
+            default_aligner.align_data(_page("40"), {"page": "45"}),
+        )["page_bbox"]
+        is None
+    )
+    # Exact match for "45" still aligns.
+    assert alignment_output(
+        default_aligner,
+        default_aligner.align_data(_page("45"), {"page": "45"}),
+    )["page_bbox"]
+    # 5-char word fuzzy-matches under plain 0.20 CER.
+    assert alignment_output(
+        default_aligner,
+        default_aligner.align_data(_page("pares"), {"city": "paris"}),
+    )["city_bbox"]
+    # Setting --fuzzy-max-exact-match-length 5 requires exact match up to 5 chars too.
+    strict_aligner = aligner(("--fuzzy-max-exact-match-length", "5"))
+    assert (
+        alignment_output(
+            strict_aligner,
+            strict_aligner.align_data(_page("pares"), {"city": "paris"}),
+        )["city_bbox"]
         is None
     )
 

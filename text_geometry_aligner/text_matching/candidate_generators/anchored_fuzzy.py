@@ -31,9 +31,8 @@ logger = logging.getLogger(__name__)
 class FuzzyCandidateConfig:
     """Acceptance and retrieval limits for bounded fuzzy matching."""
 
-    query_length_boundary: int = 6
-    max_cer_at_or_above_boundary: float = 0.20
-    max_edit_distance_below_boundary: int = 1
+    max_cer: float = 0.20
+    max_exact_match_length: int = 4
     max_candidates_per_value: int = 5
     max_start_hypotheses: int = 12
     max_word_delta: int = 2
@@ -43,12 +42,10 @@ class FuzzyCandidateConfig:
     cross_block_fallback: bool = True
 
     def __post_init__(self) -> None:
-        if self.query_length_boundary < 0:
-            raise ValueError("query_length_boundary must not be negative")
-        if not 0.0 <= self.max_cer_at_or_above_boundary <= 1.0:
-            raise ValueError("max_cer_at_or_above_boundary must be within [0, 1]")
-        if self.max_edit_distance_below_boundary < 0:
-            raise ValueError("max_edit_distance_below_boundary must not be negative")
+        if not 0.0 <= self.max_cer <= 1.0:
+            raise ValueError("max_cer must be within [0, 1]")
+        if self.max_exact_match_length < 0:
+            raise ValueError("max_exact_match_length must not be negative")
         for name in (
             "max_candidates_per_value",
             "max_start_hypotheses",
@@ -60,21 +57,6 @@ class FuzzyCandidateConfig:
         for name in ("max_word_delta", "max_start_shift"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
-
-        if (
-            self.query_length_boundary > 0
-            and self.max_cer_at_or_above_boundary * self.query_length_boundary
-            + 1e-12
-            < self.max_edit_distance_below_boundary
-        ):
-            logger.warning(
-                "Fuzzy matching tolerances create a boundary cliff: queries below "
-                "length %d allow %d edits, while a query at the boundary may allow "
-                "fewer under max CER %.4f",
-                self.query_length_boundary,
-                self.max_edit_distance_below_boundary,
-                self.max_cer_at_or_above_boundary,
-            )
 
 
 @dataclass(frozen=True)
@@ -152,6 +134,16 @@ class AnchoredFuzzyTextCandidateGenerator(CandidateGenerator):
     ) -> tuple[_FuzzyWordSpan, ...]:
         query_tokens = normalized_query.split()
         if not query_tokens or not alto_index.page.words:
+            return ()
+
+        boundary_length = len("".join(query_tokens))
+        if (
+            self._maximum_possible_distance(
+                len(normalized_query),
+                boundary_length,
+            )
+            == 0
+        ):
             return ()
 
         expected_word_count = len(query_tokens)
@@ -402,13 +394,11 @@ class AnchoredFuzzyTextCandidateGenerator(CandidateGenerator):
         query_reference_length: int,
         boundary_length: int,
     ) -> int:
-        if boundary_length >= self.config.query_length_boundary:
-            return math.floor(
-                self.config.max_cer_at_or_above_boundary
-                * query_reference_length
-                + 1e-12
-            )
-        return self.config.max_edit_distance_below_boundary
+        if boundary_length <= self.config.max_exact_match_length:
+            return 0
+        return math.floor(
+            self.config.max_cer * query_reference_length + 1e-12
+        )
 
     def _accepts(
         self,
@@ -416,12 +406,9 @@ class AnchoredFuzzyTextCandidateGenerator(CandidateGenerator):
         query_reference_length: int,
         boundary_length: int,
     ) -> bool:
-        if boundary_length >= self.config.query_length_boundary:
-            return (
-                edit_distance / query_reference_length
-                <= self.config.max_cer_at_or_above_boundary + 1e-12
-            )
-        return edit_distance <= self.config.max_edit_distance_below_boundary
+        if boundary_length <= self.config.max_exact_match_length:
+            return edit_distance == 0
+        return edit_distance / query_reference_length <= self.config.max_cer + 1e-12
 
     def _retain_location_diverse(
         self,

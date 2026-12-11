@@ -66,25 +66,15 @@ def _combined_generator(
     )
 
 
-def test_boundary_zero_is_valid_and_does_not_warn_about_a_cliff(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger=candidate_generation.logger.name):
-        config = alignment.FuzzyCandidateConfig(query_length_boundary=0)
-    assert not any(
-        record.levelno >= logging.WARNING for record in caplog.records
-    )
-    assert config.query_length_boundary == 0
+def test_config_validates_max_cer_and_max_exact_match_length() -> None:
+    config = alignment.FuzzyCandidateConfig(max_exact_match_length=0)
+    assert config.max_exact_match_length == 0
+    assert config.max_cer == 0.20
 
-
-def test_inconsistent_boundary_tolerances_warn(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger=candidate_generation.logger.name):
-        alignment.FuzzyCandidateConfig(
-            query_length_boundary=6,
-            max_cer_at_or_above_boundary=0.15,
-            max_edit_distance_below_boundary=1,
-        )
-    assert "boundary cliff" in "\n".join(
-        record.getMessage() for record in caplog.records
-    )
+    with pytest.raises(ValueError, match="max_cer"):
+        alignment.FuzzyCandidateConfig(max_cer=1.5)
+    with pytest.raises(ValueError, match="max_exact_match_length"):
+        alignment.FuzzyCandidateConfig(max_exact_match_length=-1)
 
 
 @pytest.fixture(autouse=True)
@@ -108,13 +98,18 @@ def _generate(
     return generator.generate((_value(0, query),), index)
 
 
-def test_short_query_uses_absolute_edit_distance_without_trigrams(
+def test_short_query_uses_cer_without_trigrams_when_exact_length_disabled(
     lowercase_normalizer,
 ) -> None:
     candidates = _generate(
         "rome",
         _page("reme"),
-        alignment.FuzzyCandidateConfig(max_word_delta=0, max_start_shift=0),
+        alignment.FuzzyCandidateConfig(
+            max_cer=0.25,
+            max_exact_match_length=0,
+            max_word_delta=0,
+            max_start_shift=0,
+        ),
         lowercase_normalizer,
     )
     assert len(candidates) == 1
@@ -122,15 +117,61 @@ def test_short_query_uses_absolute_edit_distance_without_trigrams(
     assert candidates[0].source == "fuzzy-length-fallback"
 
 
-def test_boundary_zero_routes_one_character_query_through_cer(
+def test_default_config_requires_exact_match_up_to_max_exact_match_length(
+    lowercase_normalizer,
+) -> None:
+    default_config = alignment.FuzzyCandidateConfig(
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    # 1–4 char strings require exact match via max_exact_match_length=4
+    # (even if max_cer is raised above 0.25).
+    assert _generate("5", _page("6"), default_config, lowercase_normalizer) == ()
+    assert _generate("45", _page("40"), default_config, lowercase_normalizer) == ()
+    assert _generate("115", _page("116"), default_config, lowercase_normalizer) == ()
+    assert _generate("1945", _page("1946"), default_config, lowercase_normalizer) == ()
+    high_cer_config = alignment.FuzzyCandidateConfig(
+        max_cer=0.30,
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    assert _generate("1945", _page("1946"), high_cer_config, lowercase_normalizer) == ()
+
+    # Exact matches still work through the composite exact + fuzzy generator.
+    exact_candidates = _combined_generator(default_config).generate(
+        (_value(0, "45"),),
+        alignment.ALTOTextIndex(_page("45"), lowercase_normalizer),
+    )
+    assert len(exact_candidates) == 1
+    assert exact_candidates[0].exact is True
+
+    # 5+ char strings use plain CER (1/5 = 0.20 <= 0.20).
+    fuzzy_5 = _generate("paris", _page("pares"), default_config, lowercase_normalizer)
+    assert len(fuzzy_5) == 1
+    assert fuzzy_5[0].edit_distance == 1
+
+    # Raising max_exact_match_length=6 requires exact match up to 6 chars (7+ uses CER).
+    stricter_config = alignment.FuzzyCandidateConfig(
+        max_exact_match_length=6,
+        max_word_delta=0,
+        max_start_shift=0,
+    )
+    assert _generate("paris", _page("pares"), stricter_config, lowercase_normalizer) == ()
+    assert _generate("abcdef", _page("abcxef"), stricter_config, lowercase_normalizer) == ()
+    fuzzy_7 = _generate("abcdefg", _page("abcxefg"), stricter_config, lowercase_normalizer)
+    assert len(fuzzy_7) == 1
+    assert fuzzy_7[0].edit_distance == 1
+
+
+def test_exact_match_length_zero_routes_one_character_query_through_cer(
     lowercase_normalizer,
 ) -> None:
     candidates = _generate(
         "a",
         _page("b"),
         alignment.FuzzyCandidateConfig(
-            query_length_boundary=0,
-            max_cer_at_or_above_boundary=1.0,
+            max_cer=1.0,
+            max_exact_match_length=0,
             max_word_delta=0,
             max_start_shift=0,
         ),
@@ -140,30 +181,25 @@ def test_boundary_zero_routes_one_character_query_through_cer(
     assert candidates[0].cer_int == alignment.CER_SCALE
 
 
-def test_query_at_boundary_uses_cer(lowercase_normalizer, caplog) -> None:
+def test_cer_threshold_controls_acceptance(lowercase_normalizer) -> None:
     accepted = _generate(
         "abcdef",
         _page("abcxef"),
         alignment.FuzzyCandidateConfig(
-            query_length_boundary=6,
-            max_cer_at_or_above_boundary=0.20,
+            max_cer=0.20,
             max_word_delta=0,
             max_start_shift=0,
         ),
         lowercase_normalizer,
     )
-    with caplog.at_level(logging.WARNING, logger=candidate_generation.logger.name):
-        rejected_config = alignment.FuzzyCandidateConfig(
-            query_length_boundary=6,
-            max_cer_at_or_above_boundary=0.15,
-            max_word_delta=0,
-            max_start_shift=0,
-        )
-    assert caplog.records
     rejected = _generate(
         "abcdef",
         _page("abcxef"),
-        rejected_config,
+        alignment.FuzzyCandidateConfig(
+            max_cer=0.15,
+            max_word_delta=0,
+            max_start_shift=0,
+        ),
         lowercase_normalizer,
     )
     assert len(accepted) == 1
@@ -172,8 +208,8 @@ def test_query_at_boundary_uses_cer(lowercase_normalizer, caplog) -> None:
 
 def test_candidate_cap_prefers_distinct_occurrences(lowercase_normalizer) -> None:
     candidates = _generate(
-        "rome",
-        _page("reme", "noise", "reme"),
+        "paris",
+        _page("pares", "noise", "pares"),
         alignment.FuzzyCandidateConfig(
             max_candidates_per_value=2,
             max_word_delta=0,

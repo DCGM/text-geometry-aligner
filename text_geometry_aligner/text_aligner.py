@@ -759,22 +759,17 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="Candidate selection strategy (default: cp-sat)",
     )
     parser.add_argument(
-        "--fuzzy-query-length-boundary",
-        type=int,
-        default=6,
-        help="Length boundary between edit-distance and CER rules",
-    )
-    parser.add_argument(
-        "--fuzzy-max-cer-at-or-above-boundary",
+        "--fuzzy-max-cer",
         type=float,
         default=0.20,
-        help="Maximum CER at or above the boundary",
+        help="Maximum character error rate for fuzzy matching (default: 0.20)",
     )
     parser.add_argument(
-        "--fuzzy-max-edit-distance-below-boundary",
+        "--fuzzy-max-exact-match-length",
         type=int,
-        default=1,
-        help="Maximum edit distance below the boundary",
+        default=4,
+        help="Maximum non-whitespace query length requiring exact matching "
+        "(0 disables; default: 4)",
     )
     parser.add_argument(
         "--fuzzy-max-candidates-per-value",
@@ -899,23 +894,13 @@ def _build_candidate_generator(
     if args.candidate_generator == "ordered-alignment":
         return OrderedAlignmentCandidateGenerator(
             OrderedAlignmentCandidateConfig(
-                query_length_boundary=args.fuzzy_query_length_boundary,
-                max_cer_at_or_above_boundary=(
-                    args.fuzzy_max_cer_at_or_above_boundary
-                ),
-                max_edit_distance_below_boundary=(
-                    args.fuzzy_max_edit_distance_below_boundary
-                ),
+                max_cer=args.fuzzy_max_cer,
+                max_exact_match_length=args.fuzzy_max_exact_match_length,
             )
         )
     fuzzy_config = FuzzyCandidateConfig(
-        query_length_boundary=args.fuzzy_query_length_boundary,
-        max_cer_at_or_above_boundary=(
-            args.fuzzy_max_cer_at_or_above_boundary
-        ),
-        max_edit_distance_below_boundary=(
-            args.fuzzy_max_edit_distance_below_boundary
-        ),
+        max_cer=args.fuzzy_max_cer,
+        max_exact_match_length=args.fuzzy_max_exact_match_length,
         max_candidates_per_value=args.fuzzy_max_candidates_per_value,
     )
     field_generator = CompositeCandidateGenerator(
@@ -928,9 +913,8 @@ def _build_candidate_generator(
         return OrderedGroupsCandidateGenerator(field_generator, group_depth=args.ordered_group_depth,
             reading_order=ColumnReadingOrder() if args.ordered_group_columns else None,
             anchor_generator=OrderedAlignmentCandidateGenerator(OrderedAlignmentCandidateConfig(
-                query_length_boundary=args.fuzzy_query_length_boundary,
-                max_cer_at_or_above_boundary=args.fuzzy_max_cer_at_or_above_boundary,
-                max_edit_distance_below_boundary=args.fuzzy_max_edit_distance_below_boundary)))
+                max_cer=args.fuzzy_max_cer,
+                max_exact_match_length=args.fuzzy_max_exact_match_length)))
     return field_generator
 
 

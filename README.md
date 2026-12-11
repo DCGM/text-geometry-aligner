@@ -714,12 +714,11 @@ Fuzzy acceptance defaults:
 
 | Option | Default |
 | --- | --- |
-| `--fuzzy-query-length-boundary` | `6` non-whitespace characters |
-| `--fuzzy-max-cer-at-or-above-boundary` | `0.20` |
-| `--fuzzy-max-edit-distance-below-boundary` | `1` |
+| `--fuzzy-max-cer` | `0.20` |
+| `--fuzzy-max-exact-match-length` | `4` non-whitespace characters |
 | `--fuzzy-max-candidates-per-value` | `5` |
 
-Setting the boundary to `0` applies the CER rule to every query.
+Queries with at most `--fuzzy-max-exact-match-length` non-whitespace characters require an exact match (`0` disables); longer queries use `--fuzzy-max-cer`.
 
 ### Geometry alignment
 
