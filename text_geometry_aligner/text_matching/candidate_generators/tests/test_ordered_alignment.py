@@ -265,3 +265,93 @@ def test_aligner_preserves_recursive_json_order_and_normalizes_both_sides(
 def test_empty_inputs_produce_no_candidates(lowercase_normalizer) -> None:
     assert _generate((), _page("ROME"), lowercase_normalizer) == ()
     assert _generate((_value(0, "Rome"),), _page(), lowercase_normalizer) == ()
+
+
+def test_trim_jumps_across_unowned_gap_from_stray_edge_words(
+    lowercase_normalizer,
+) -> None:
+    page = _page(
+        "stray",
+        "world",
+        "unity",
+        "as",
+        "the",
+        "only",
+        "future",
+        "svetova",
+        "jednota",
+        "jako",
+        "jedina",
+        "tail",
+    )
+    index = alignment.ALTOTextIndex(page, lowercase_normalizer)
+    query = "svetova jednota jako jedina"
+
+    # Stray left outlier at word 0 separated by unowned gap 1..6 from 7..10.
+    start, end, matched, dist = (
+        ordered_candidate_generation._trim_misaligned_edge_words(
+            query,
+            0,
+            10,
+            index,
+            _distance,
+            owned_words=(0, 7, 8, 9, 10),
+        )
+    )
+    assert (start, end, matched, dist) == (7, 10, query, 0)
+
+    # Stray right outlier at word 8 separated by an unowned gap.
+    page_right = _page(
+        "svetova",
+        "jednota",
+        "jako",
+        "jedina",
+        "world",
+        "unity",
+        "as",
+        "the",
+        "stray",
+    )
+    index_right = alignment.ALTOTextIndex(page_right, lowercase_normalizer)
+    start_r, end_r, matched_r, dist_r = (
+        ordered_candidate_generation._trim_misaligned_edge_words(
+            query,
+            0,
+            8,
+            index_right,
+            _distance,
+            owned_words=(0, 1, 2, 3, 8),
+        )
+    )
+    assert (start_r, end_r, matched_r, dist_r) == (0, 3, query, 0)
+
+
+def test_bilingual_intervening_text_does_not_drop_ordered_alignment_value(
+    lowercase_normalizer,
+) -> None:
+    # Even if global editops maps a stray leading character of value 1 into an
+    # earlier word across a long unowned gap, gap-aware edge trimming recovers
+    # the exact span instead of stopping mid-gap and dropping the value.
+    page = _page(
+        "Preface",
+        "World", "Unity", "as", "the", "Only", "Future", "for", "Modernity",
+        "Localising", "the", "World", "State", "Idea", "and", "Its", "Proponents",
+        "in", "late", "1940s", "Germany",
+        "Svetova", "jednota", "jako", "jedina", "budoucnost", "modernity",
+        "nalezani", "myslenky", "svetoveho", "statu",
+        "Discussions", "and", "Disputes",
+    )
+    query = (
+        "Svetova jednota jako jedina budoucnost modernity "
+        "nalezani myslenky svetoveho statu"
+    )
+    candidates = _generate(
+        (_value(0, "Preface"), _value(1, query), _value(2, "Discussions and Disputes")),
+        page,
+        lowercase_normalizer,
+    )
+    by_region = {c.region_id: c for c in candidates}
+    assert set(by_region) == {0, 1, 2}
+    assert by_region[1].start_word == 21
+    assert by_region[1].end_word == 30
+    assert by_region[1].edit_distance == 0
